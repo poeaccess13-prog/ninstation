@@ -1,0 +1,2 @@
+NinStation (WiiUStation + Nintendont, icono/colores GameCube). Se compila solo con GitHub Actions.
+Sube las 3 partes al MISMO repositorio (cada una con "uploading an existing file"). Resultado: pestaña Actions -> Build -> Artifacts -> NinStation.

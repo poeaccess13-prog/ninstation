@@ -1,0 +1,82 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Publish a release with this version (e.g. v1.0.0); empty = only build"
+        required: false
+        default: ""
+      notes:
+        description: "Release text (Markdown); empty = the list of changes only"
+        required: false
+        default: ""
+
+permissions:
+  contents: write   # to publish releases
+
+jobs:
+  wuhb:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitppc:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      # the PS1 core (vendor/pcsx_rearmed) was a git submodule and does not come with an uploaded copy:
+      # taken from the original WiiUStation release this project is based on (exact commit + its own submodules)
+      - name: PS1 core
+        run: |
+          git config --global --add safe.directory '*'
+          if [ ! -f vendor/pcsx_rearmed/Makefile.libretro ]; then
+            ok=0
+            for t in v1.0.8 1.0.8; do
+              if git clone --quiet --depth 1 --branch "$t" --recurse-submodules --shallow-submodules https://github.com/cassiojsl/WiiUStation /tmp/orig; then ok=1; break; fi
+            done
+            [ "$ok" = 1 ] || { echo "could not get the original WiiUStation 1.0.8 (tag v1.0.8 / 1.0.8)"; exit 1; }
+            rm -rf vendor/pcsx_rearmed
+            cp -r /tmp/orig/vendor/pcsx_rearmed vendor/pcsx_rearmed
+            find vendor/pcsx_rearmed -name .git -prune -exec rm -rf {} +
+          fi
+          ls vendor/pcsx_rearmed | head
+      # libmocha (USB drive access through Aroma) is not in the container: built and installed here,
+      # from a fixed commit so the build does not change by itself
+      - name: libmocha
+        run: |
+          git config --global --add safe.directory '*'
+          git clone https://github.com/wiiu-env/libmocha /tmp/libmocha
+          git -C /tmp/libmocha checkout 50fefdf8307a875c63bdbdcf6c973779d4ddac92
+          make -C /tmp/libmocha install
+      - name: Build
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          git config --global --add safe.directory '*'
+          git fetch --tags --force || true
+          # a release run builds with its version number inside, so the app
+          # knows it is up to date after installing it
+          if [ -n "$RELEASE_VERSION" ]; then
+            make -j$(nproc) APP_VERSION="$RELEASE_VERSION"
+          else
+            make -j$(nproc)
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NinStation
+          path: |
+            NinStation.wuhb
+            NinStation.rpx
+      # a release (a version tag pushed, or a manual run with a version)
+      # publishes the .wuhb: the app's "Check for updates" downloads it
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.version != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.version || github.ref_name }}
+          name: WiiUStation ${{ github.event.inputs.version || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          files: NinStation.wuhb
+          body: ${{ github.event.inputs.notes }}
+          generate_release_notes: true
